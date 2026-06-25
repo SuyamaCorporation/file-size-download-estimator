@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ファイルサイズ ダウンロード時間 推定器</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+<div class="max-w-3xl mx-auto px-4 py-8">
+  <header class="mb-8">
+    <h1 class="text-3xl font-bold text-cyan-400 flex items-center gap-3">
+      <span role="img" aria-label="ダウンロード">⬇️</span> ダウンロード時間 推定器
+    </h1>
+    <p class="text-slate-400 mt-1">ファイルサイズと回線速度から所要時間を即計算します</p>
+  </header>
+
+  <!-- 入力エリア -->
+  <section class="bg-slate-900 rounded-2xl p-6 mb-6 border border-slate-800" aria-label="ファイルサイズと回線速度の入力">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+      <div>
+        <label class="block text-sm text-slate-400 mb-2 font-medium">ファイルサイズ</label>
+        <div class="flex gap-2">
+          <input id="fileSize" type="number" min="0" step="any" placeholder="例: 2.5" value="1"
+            aria-label="ファイルサイズの数値"
+            class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 text-lg font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500 placeholder-slate-600">
+          <select id="sizeUnit" aria-label="サイズ単位"
+            class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500">
+            <option value="MB">MB</option>
+            <option value="GB">GB</option>
+            <option value="KB">KB</option>
+            <option value="TB">TB</option>
+          </select>
+        </div>
+        <div class="mt-2 text-xs text-slate-500">
+          <span id="sizeConvert"></span>
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm text-slate-400 mb-2 font-medium">カスタム回線速度</label>
+        <div class="flex gap-2">
+          <input id="customSpeed" type="number" min="0.01" step="any" placeholder="例: 100" value=""
+            aria-label="カスタム回線速度（Mbps）"
+            class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 text-lg font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500 placeholder-slate-600">
+          <span class="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-slate-400">Mbps</span>
+        </div>
+        <p class="mt-2 text-xs text-slate-500">空欄の場合は下の代表値で比較</p>
+      </div>
+    </div>
+
+    <!-- モード切替 -->
+    <div class="mt-4 flex gap-3">
+      <button id="btnDown" onclick="setMode('download')"
+        class="mode-btn active-mode px-4 py-1.5 rounded-full text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500">
+        ⬇️ ダウンロード
+      </button>
+      <button id="btnUp" onclick="setMode('upload')"
+        class="mode-btn px-4 py-1.5 rounded-full text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500 bg-slate-700 text-slate-300 hover:bg-slate-600">
+        ⬆️ アップロード
+      </button>
+    </div>
+  </section>
+
+  <!-- 比較テーブル -->
+  <section aria-label="回線種別ごとの推定時間">
+    <h2 class="text-lg font-semibold text-slate-300 mb-3">回線種別ごとの推定時間</h2>
+    <div id="resultsGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+  </section>
+
+  <!-- 単位変換 -->
+  <section class="mt-8 bg-slate-900 rounded-2xl p-5 border border-slate-800" aria-label="単位変換表">
+    <h2 class="text-lg font-semibold text-slate-300 mb-3">単位変換リファレンス</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm text-slate-400" role="table">
+        <thead>
+          <tr class="border-b border-slate-700">
+            <th class="py-2 text-left font-medium text-slate-300" scope="col">単位</th>
+            <th class="py-2 text-right font-medium text-slate-300" scope="col">バイト換算</th>
+            <th class="py-2 text-right font-medium text-slate-300" scope="col">1Gbps での時間</th>
+          </tr>
+        </thead>
+        <tbody id="unitTable"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<style>
+.active-mode { background: rgb(6 182 212); color: white; }
+</style>
+
+<script>
+let mode = 'download';
+
+const connectionTypes = [
+  { name: '光回線 (1Gbps)',   dl: 1000, ul: 500,  icon: '🔵', color: 'cyan' },
+  { name: 'Wi-Fi 6 (600Mbps)',dl: 600,  ul: 300,  icon: '📶', color: 'blue' },
+  { name: 'Wi-Fi 5 (200Mbps)',dl: 200,  ul: 100,  icon: '📡', color: 'indigo' },
+  { name: 'LTE / 4G (50Mbps)',dl: 50,   ul: 25,   icon: '📱', color: 'violet' },
+  { name: '3G (7.2Mbps)',     dl: 7.2,  ul: 2,    icon: '📲', color: 'purple' },
+  { name: 'ADSL (8Mbps)',     dl: 8,    ul: 1,    icon: '🖥', color: 'pink' },
+];
+
+const unitFactors = {KB: 1024, MB: 1024*1024, GB: 1024*1024*1024, TB: 1024*1024*1024*1024};
+
+function getSizeBytes() {
+  const val = parseFloat(document.getElementById('fileSize').value) || 0;
+  const unit = document.getElementById('sizeUnit').value;
+  return val * unitFactors[unit];
+}
+
+function calcTime(bytes, mbps) {
+  if (mbps <= 0 || bytes <= 0) return null;
+  const bits = bytes * 8;
+  const bps = mbps * 1e6;
+  return bits / bps; // seconds
+}
+
+function formatTime(s) {
+  if (s === null || isNaN(s) || !isFinite(s)) return '—';
+  if (s < 1) return `${(s*1000).toFixed(0)} ミリ秒`;
+  if (s < 60) return `${s.toFixed(1)} 秒`;
+  if (s < 3600) {
+    const m = Math.floor(s/60), sec = Math.round(s%60);
+    return `${m}分 ${sec}秒`;
+  }
+  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60);
+  if (h < 24) return `${h}時間 ${m}分`;
+  const d = Math.floor(h/24);
+  return `${d}日 ${h%24}時間`;
+}
+
+function colorClass(c) {
+  const map = {cyan:'border-cyan-700 bg-cyan-950/40',blue:'border-blue-700 bg-blue-950/40',
+    indigo:'border-indigo-700 bg-indigo-950/40',violet:'border-violet-700 bg-violet-950/40',
+    purple:'border-purple-700 bg-purple-950/40',pink:'border-pink-700 bg-pink-950/40'};
+  return map[c] || 'border-slate-700 bg-slate-800/40';
+}
+function textColor(c) {
+  const map = {cyan:'text-cyan-300',blue:'text-blue-300',indigo:'text-indigo-300',
+    violet:'text-violet-300',purple:'text-purple-300',pink:'text-pink-300'};
+  return map[c] || 'text-slate-300';
+}
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('btnDown').className = m==='download'
+    ? 'mode-btn active-mode px-4 py-1.5 rounded-full text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500'
+    : 'mode-btn px-4 py-1.5 rounded-full text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500 bg-slate-700 text-slate-300 hover:bg-slate-600';
+  document.getElementById('btnUp').className = m==='upload'
+    ? 'mode-btn active-mode px-4 py-1.5 rounded-full text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500'
+    : 'mode-btn px-4 py-1.5 rounded-full text-sm font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500 bg-slate-700 text-slate-300 hover:bg-slate-600';
+  update();
+}
+
+function update() {
+  const bytes = getSizeBytes();
+  const custom = parseFloat(document.getElementById('customSpeed').value);
+
+  // size conversion display
+  const kb = (bytes/1024).toFixed(2);
+  const mb = (bytes/1024/1024).toFixed(4);
+  const gb = (bytes/1024/1024/1024).toFixed(6);
+  document.getElementById('sizeConvert').textContent = `${kb} KB = ${mb} MB = ${gb} GB`;
+
+  // results
+  let sources = [...connectionTypes];
+  if (!isNaN(custom) && custom > 0) {
+    sources = [{name:`カスタム (${custom} Mbps)`, dl:custom, ul:custom*0.5, icon:'⚡', color:'cyan'}, ...sources];
+  }
+
+  const grid = document.getElementById('resultsGrid');
+  grid.innerHTML = sources.map(c => {
+    const spd = mode === 'upload' ? c.ul : c.dl;
+    const t = calcTime(bytes, spd);
+    const tStr = formatTime(t);
+    return `
+    <div class="border ${colorClass(c.color)} rounded-xl p-4" role="listitem">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-sm font-medium text-slate-300">${c.icon} ${c.name}</span>
+        <span class="text-xs text-slate-500">${spd} Mbps</span>
+      </div>
+      <div class="text-2xl font-bold font-mono ${textColor(c.color)}">${tStr}</div>
+      <div class="text-xs text-slate-600 mt-1">${bytes>0?((bytes*8/1e6/spd)*1).toFixed(2)+' 秒（計算値）':''}</div>
+    </div>`;
+  }).join('');
+
+  // unit table
+  const tbody = document.getElementById('unitTable');
+  const units = [{u:'KB',f:1024},{u:'MB',f:1024**2},{u:'GB',f:1024**3},{u:'TB',f:1024**4}];
+  tbody.innerHTML = units.map(({u,f}) => {
+    const t = calcTime(f, 1000);
+    return `<tr class="border-b border-slate-800"><td class="py-1.5 font-mono text-slate-300">${u}</td><td class="py-1.5 text-right font-mono">${f.toLocaleString()} B</td><td class="py-1.5 text-right font-mono text-cyan-400">${formatTime(t)}</td></tr>`;
+  }).join('');
+}
+
+['fileSize','sizeUnit','customSpeed'].forEach(id => document.getElementById(id).addEventListener('input', update));
+update();
+</script>
+</body>
+</html>
